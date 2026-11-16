@@ -56,14 +56,29 @@ impl MqttClient {
         Ok(Self(connection))
     }
 
+    const MAX_CONSECUTIVE_ERRORS: u8 = 5;
+
     pub fn messages(&mut self) -> impl Iterator<Item = Message> {
-        self.0.iter().filter_map(|n| {
+        // Error counter: counts consecutive MQTT connection errors
+        let mut errors = 0u8;
+
+        self.0.iter().filter_map(move |n| {
+            if n.is_ok() {
+                errors = 0;
+            }
+
             if let Ok(Event::Incoming(Packet::Publish(publish))) = n {
                 debug!("New message on {}", publish.topic);
                 Some(Message::new(publish.topic, publish.payload))
             } else if let Err(e) = n {
                 error!("Error from MQTT connection: {e}");
-                panic!("MQTT connection error: {e}");
+
+                errors += 1;
+                if errors >= Self::MAX_CONSECUTIVE_ERRORS {
+                    panic!("Too many consequtive MQTT errors");
+                }
+
+                None
             } else {
                 trace!("Ignoring MQTT message {n:?}");
                 None
